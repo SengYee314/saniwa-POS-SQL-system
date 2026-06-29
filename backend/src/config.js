@@ -36,6 +36,7 @@ export const config = {
     customerEndpoint: process.env.SQL_ACCOUNT_CUSTOMER_ENDPOINT || "/api/Customer",
     salesInvoiceEndpoint: process.env.SQL_ACCOUNT_SALESINVOICE_ENDPOINT || "/api/SalesInvoice",
     stockItemQueryParam: process.env.SQL_ACCOUNT_STOCKITEM_QUERY_PARAM || "ItemCode",
-    customerQueryParam: process.env.SQL_ACCOUNT_CUSTOMER_QUERY_PARAM || "q"
+    customerQueryParam: process.env.SQL_ACCOUNT_CUSTOMER_QUERY_PARAM || "q",
+    invoiceUrlTemplate: process.env.SQL_ACCOUNT_INVOICE_URL_TEMPLATE || ""
   }
 };

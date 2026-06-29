@@ -1,10 +1,15 @@
 import {
   BadgePercent,
+  CheckCircle2,
+  ExternalLink,
+  FileJson,
   Loader2,
   LogOut,
   Minus,
   Plus,
+  Printer,
   ReceiptText,
+  RotateCcw,
   Search,
   Send,
   ShoppingCart,
@@ -22,6 +27,80 @@ const cartPayload = (cart) =>
     itemCode: line.item.itemCode,
     quantity: line.quantity
   }));
+
+const invoiceIdFromResult = (invoiceResult) =>
+  invoiceResult?.sqlAccountResponse?.invoiceId ||
+  invoiceResult?.sqlAccountResponse?.DocNo ||
+  invoiceResult?.payload?.RefNo ||
+  "Invoice posted";
+
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+
+const buildInvoiceHtml = (invoiceResult, { includePayload = false } = {}) => {
+  const invoiceId = invoiceIdFromResult(invoiceResult);
+  const quote = invoiceResult?.quote;
+  const payload = invoiceResult?.payload || {};
+  const lines = quote?.lines || [];
+
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(invoiceId)}</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 24px; color: #17201d; }
+      .receipt { max-width: 420px; margin: 0 auto; }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      .muted { color: #68736e; font-size: 13px; }
+      .line { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8e4; padding: 10px 0; }
+      .line span:first-child { font-weight: 700; }
+      .total { font-size: 20px; font-weight: 900; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f8f7; padding: 12px; border-radius: 8px; }
+      @media print { button { display: none; } body { padding: 0; } }
+    </style>
+  </head>
+  <body>
+    <main class="receipt">
+      <h1>Saniwa POS</h1>
+      <div class="muted">${escapeHtml(invoiceId)}</div>
+      <div class="muted">${escapeHtml(payload.CustomerName || "Customer")}</div>
+      <div class="muted">${escapeHtml(payload.DocDate || new Date().toISOString().slice(0, 10))}</div>
+      <hr />
+      ${lines
+        .map(
+          (line) => `<div class="line">
+            <span>${escapeHtml(line.description)} x ${escapeHtml(line.quantity)}</span>
+            <strong>${escapeHtml(money(line.lineSubtotal))}</strong>
+          </div>`
+        )
+        .join("")}
+      <div class="line"><span>Subtotal</span><strong>${escapeHtml(money(quote?.subtotal))}</strong></div>
+      <div class="line"><span>Member discount</span><strong>-${escapeHtml(money(quote?.discountAmount))}</strong></div>
+      <div class="line total"><span>Total</span><strong>${escapeHtml(money(quote?.total))}</strong></div>
+      ${
+        includePayload
+          ? `<h2>Invoice payload</h2><pre>${escapeHtml(JSON.stringify(payload, null, 2))}</pre>`
+          : ""
+      }
+    </main>
+  </body>
+</html>`;
+};
+
+const openHtmlWindow = (title, html) => {
+  const opened = window.open("", "_blank", "width=480,height=720");
+  if (!opened) return;
+  opened.document.open();
+  opened.document.write(html);
+  opened.document.close();
+  opened.document.title = title;
+};
 
 function Login({ onLogin }) {
   const [username, setUsername] = useState("admin");
@@ -191,12 +270,16 @@ function CheckoutPanel({
   onQuote,
   onSubmitInvoice,
   invoiceLoading,
-  invoiceResult
+  invoiceResult,
+  onPrintReceipt,
+  onStartNewSale,
+  onOpenSqlInvoice
 }) {
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [showPayload, setShowPayload] = useState(false);
 
   const subtotalPreview = useMemo(
     () => cart.reduce((sum, line) => sum + line.item.price * line.quantity, 0),
@@ -217,6 +300,10 @@ function CheckoutPanel({
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    setShowPayload(false);
+  }, [invoiceResult]);
 
   return (
     <section className="tool-panel checkout-panel">
@@ -299,12 +386,89 @@ function CheckoutPanel({
       </div>
 
       {invoiceResult && (
-        <div className="success-note">
-          <ReceiptText size={18} />
-          <span>{invoiceResult.sqlAccountResponse?.invoiceId || "Invoice posted"}</span>
-        </div>
+        <PostedInvoicePanel
+          invoiceResult={invoiceResult}
+          showPayload={showPayload}
+          onTogglePayload={() => setShowPayload((current) => !current)}
+          onPrintReceipt={onPrintReceipt}
+          onStartNewSale={onStartNewSale}
+          onOpenSqlInvoice={onOpenSqlInvoice}
+        />
       )}
     </section>
+  );
+}
+
+function PostedInvoicePanel({
+  invoiceResult,
+  showPayload,
+  onTogglePayload,
+  onPrintReceipt,
+  onStartNewSale,
+  onOpenSqlInvoice
+}) {
+  const invoiceId = invoiceIdFromResult(invoiceResult);
+  const quote = invoiceResult.quote;
+  const payload = invoiceResult.payload;
+  const mode = invoiceResult.sqlAccountResponse?.mode || "mock";
+
+  return (
+    <div className="posted-panel">
+      <div className="posted-heading">
+        <CheckCircle2 size={30} />
+        <div>
+          <p className="eyebrow">Invoice posted</p>
+          <h3>{invoiceId}</h3>
+          <span>{mode === "live" ? "SQL Account live" : "SQL Account mock"}</span>
+        </div>
+      </div>
+
+      <div className="receipt-summary">
+        {quote.lines.map((line) => (
+          <div key={`${invoiceId}-${line.itemCode}`}>
+            <span>{line.description} x {line.quantity}</span>
+            <strong>{money(line.lineSubtotal)}</strong>
+          </div>
+        ))}
+        <div>
+          <span>Subtotal</span>
+          <strong>{money(quote.subtotal)}</strong>
+        </div>
+        <div>
+          <span>Member discount</span>
+          <strong>-{money(quote.discountAmount)}</strong>
+        </div>
+        <div className="receipt-total">
+          <span>Total</span>
+          <strong>{money(quote.total)}</strong>
+        </div>
+      </div>
+
+      <div className="posted-actions">
+        <button className="secondary-action" type="button" onClick={() => onPrintReceipt(invoiceResult)}>
+          <Printer size={18} />
+          Print receipt
+        </button>
+        <button className="secondary-action" type="button" onClick={onStartNewSale}>
+          <RotateCcw size={18} />
+          Start new sale
+        </button>
+        <button className="secondary-action" type="button" onClick={onTogglePayload}>
+          <FileJson size={18} />
+          View invoice payload
+        </button>
+        <button className="primary-action" type="button" onClick={() => onOpenSqlInvoice(invoiceResult)}>
+          <ExternalLink size={18} />
+          Open SQL Account invoice
+        </button>
+      </div>
+
+      {showPayload && (
+        <div className="payload-viewer">
+          <pre>{JSON.stringify(payload, null, 2)}</pre>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -360,6 +524,7 @@ export default function App() {
       return [...current, { item: selectedItem, quantity: 1 }];
     });
     setQuote(null);
+    setInvoiceResult(null);
   };
 
   const updateQuantity = (itemCode, quantity) => {
@@ -369,11 +534,13 @@ export default function App() {
         .filter((line) => line.quantity > 0)
     );
     setQuote(null);
+    setInvoiceResult(null);
   };
 
   const removeItem = (itemCode) => {
     setCart((current) => current.filter((line) => line.item.itemCode !== itemCode));
     setQuote(null);
+    setInvoiceResult(null);
   };
 
   const refreshQuote = async () => {
@@ -413,11 +580,48 @@ export default function App() {
     }
   };
 
+  const printReceipt = (result) => {
+    const invoiceId = invoiceIdFromResult(result);
+    const html = buildInvoiceHtml(result);
+    const opened = window.open("", "_blank", "width=420,height=720");
+    if (!opened) return;
+    opened.document.open();
+    opened.document.write(html);
+    opened.document.close();
+    opened.document.title = invoiceId;
+    opened.focus();
+    opened.print();
+  };
+
+  const openSqlInvoice = (result) => {
+    const liveUrl = result?.sqlAccountResponse?.invoiceUrl;
+    if (liveUrl) {
+      window.open(liveUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    openHtmlWindow(
+      invoiceIdFromResult(result),
+      buildInvoiceHtml(result, { includePayload: true })
+    );
+  };
+
+  const startNewSale = () => {
+    setItem(null);
+    setItemError("");
+    setCart([]);
+    setCustomer(null);
+    setQuote(null);
+    setQuoteError("");
+    setInvoiceResult(null);
+  };
+
   const logout = async () => {
     await api.logout();
     setUser(null);
     setCart([]);
     setQuote(null);
+    setInvoiceResult(null);
   };
 
   if (booting) {
@@ -461,6 +665,7 @@ export default function App() {
             setCustomer={(selectedCustomer) => {
               setCustomer(selectedCustomer);
               setQuote(null);
+              setInvoiceResult(null);
             }}
             quote={quote}
             quoteLoading={quoteLoading}
@@ -469,6 +674,9 @@ export default function App() {
             onSubmitInvoice={submitInvoice}
             invoiceLoading={invoiceLoading}
             invoiceResult={invoiceResult}
+            onPrintReceipt={printReceipt}
+            onStartNewSale={startNewSale}
+            onOpenSqlInvoice={openSqlInvoice}
           />
         </div>
       </div>

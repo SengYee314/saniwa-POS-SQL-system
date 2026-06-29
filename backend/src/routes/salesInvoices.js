@@ -17,6 +17,25 @@ const createInvoiceSchema = z.object({
   customer: customerSchema
 });
 
+const invoiceIdFromResponse = (response) =>
+  response?.invoiceId ||
+  response?.DocNo ||
+  response?.DocKey ||
+  response?.docNo ||
+  response?.docKey ||
+  null;
+
+const invoiceUrlFromResponse = (response, invoiceId) => {
+  const directUrl = response?.invoiceUrl || response?.InvoiceUrl || response?.url || response?.Url;
+  if (directUrl) return directUrl;
+
+  if (!config.sqlAccount.invoiceUrlTemplate || !invoiceId) return "";
+
+  return config.sqlAccount.invoiceUrlTemplate
+    .replaceAll("{invoiceId}", encodeURIComponent(invoiceId))
+    .replaceAll("{docNo}", encodeURIComponent(invoiceId));
+};
+
 router.post(
   "/",
   requireSession,
@@ -42,6 +61,14 @@ router.post(
 
     try {
       const sqlAccountResponse = await sqlAccountClient.createSalesInvoice(payload);
+      const invoiceId = invoiceIdFromResponse(sqlAccountResponse);
+      const invoiceUrl = invoiceUrlFromResponse(sqlAccountResponse, invoiceId);
+      const normalizedSqlAccountResponse = {
+        ...sqlAccountResponse,
+        mode: config.sqlAccount.mock ? "mock" : "live",
+        invoiceId,
+        invoiceUrl
+      };
 
       await store.update((db) => {
         db.invoiceAuditLogs.push({
@@ -52,7 +79,7 @@ router.post(
           subtotal: quote.subtotal,
           discountAmount: quote.discountAmount,
           finalTotal: quote.total,
-          sqlAccountInvoiceId: sqlAccountResponse.invoiceId || sqlAccountResponse.DocNo || null,
+          sqlAccountInvoiceId: invoiceId,
           status: "posted",
           errorMessage: "",
           createdAt: startedAt
@@ -62,7 +89,7 @@ router.post(
       return res.status(201).json({
         quote,
         payload,
-        sqlAccountResponse
+        sqlAccountResponse: normalizedSqlAccountResponse
       });
     } catch (error) {
       await store.update((db) => {

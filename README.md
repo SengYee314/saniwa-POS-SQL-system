@@ -64,3 +64,5 @@ SQL_ACCOUNT_MOCK=true
 ```
 
 For live SQL Account API use, set `SQL_ACCOUNT_MOCK=false` and configure the SQL Account base URL, access key, secret key, region, and service values in `backend/.env`.
+
+See [docs/live-sql-account-connection.md](docs/live-sql-account-connection.md) for the live connection checklist.

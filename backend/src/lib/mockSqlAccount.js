@@ -92,9 +92,13 @@ export class MockSqlAccountClient {
   }
 
   async createSalesInvoice(payload) {
+    const invoiceId = `MOCK-SI-${Date.now()}`;
+
     return {
       ok: true,
-      invoiceId: `MOCK-SI-${Date.now()}`,
+      mode: "mock",
+      invoiceId,
+      invoiceUrl: "",
       postedAt: new Date().toISOString(),
       payload
     };
